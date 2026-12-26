@@ -1,0 +1,123 @@
+{
+  "name": "Project Nexus | Inquiry triage",
+  "active": false,
+  "nodes": [
+    {
+      "id": "1925d150-9d7a-465b-8a39-133a340a2000",
+      "name": "Manual run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "1925d150-9d7a-465b-8a39-133a340a2001",
+      "name": "Sample inbox",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        250,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [\n  {id: 'Q-101', name: 'Sam', message: 'Could you send a quote for a new website?'},\n  {id: 'Q-102', name: 'Lina', message: 'Mon compte affiche une erreur, impossible de me connecter.'},\n  {id: 'Q-103', name: 'Ari', message: 'I have a question.'},\n  {id: 'Q-101', name: 'Sam', message: 'Could you send a quote for a new website?'},\n  {id: 'Q-104', message: '  '}\n].map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "1925d150-9d7a-465b-8a39-133a340a2002",
+      "name": "Validate and deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const seen = new Map();\nreturn $input.all().map(({json},i) => {\n  const clean = value => typeof value === 'string' ? value.trim().replace(/\\s+/g, ' ') : '';\n  const id = clean(json.id);\n  const message = clean(json.message);\n  const name = clean(json.name).slice(0,60);\n  const signature = JSON.stringify([name, message]);\n  let state = 'ready';\n  if (!id || !message || message.length > 2000) state = 'invalid';\n  else if (seen.has(id)) state = seen.get(id) === signature ? 'duplicate' : 'id_conflict';\n  else seen.set(id,signature);\n  return {json:{id, name, message, state}, pairedItem:{item:i}};\n});"
+      }
+    },
+    {
+      "id": "1925d150-9d7a-465b-8a39-133a340a2003",
+      "name": "Route inquiries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        750,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all().map(({json},i) => {\n  if (json.state !== 'ready') return {json, pairedItem:{item:i}};\n  const t = json.message.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');\n  const fr = /\\b(devis|prix|tarif|erreur|panne|mon|bonjour|merci|commande|compte|probleme|vous|aide|remboursement)\\b/.test(t);\n  const support = /\\b(error|broken|login|issue|refund|erreur|panne|probleme|remboursement)\\b/.test(t);\n  const sales = /\\b(quote|price|pricing|estimate|devis|prix|tarif)\\b/.test(t);\n  const queue = support === sales ? 'general' : support ? 'support' : 'sales';\n  return {json:{...json, language:fr?'fr':'en', queue}, pairedItem:{item:i}};\n});"
+      }
+    },
+    {
+      "id": "1925d150-9d7a-465b-8a39-133a340a2004",
+      "name": "Prepare for review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const replies = {\n  en: {sales:'Thanks for your inquiry. Could you share the scope and target date for your project?', support:'Thanks for reporting this. What steps led to the problem? Please omit passwords and private details.', general:'Thank you for getting in touch. Could you tell us a little more about your request?'},\n  fr: {sales:'Merci pour votre demande. Pouvez-vous préciser le périmètre du projet et la date souhaitée ?', support:'Merci de nous avoir signalé ce problème. Quelles étapes ont précédé cette erreur ? Merci de ne pas inclure de mots de passe ni de données privées.', general:'Merci de nous avoir contactés. Pouvez-vous préciser votre demande ?'}\n};\nreturn $input.all().map(({json},i) => {\n  const draft = json.state === 'ready' ? (json.language === 'fr' ? 'Bonjour' : 'Hello') + (json.name ? ' ' + json.name : '') + ', ' + replies[json.language][json.queue] : null;\n  return {json:{...json, state:draft?'needs_review':json.state, draft}, pairedItem:{item:i}};\n});"
+      }
+    }
+  ],
+  "connections": {
+    "Manual run": {
+      "main": [
+        [
+          {
+            "node": "Sample inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample inbox": {
+      "main": [
+        [
+          {
+            "node": "Validate and deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Route inquiries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route inquiries": {
+      "main": [
+        [
+          {
+            "node": "Prepare for review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
